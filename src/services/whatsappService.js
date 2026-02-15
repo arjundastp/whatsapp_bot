@@ -85,13 +85,22 @@ class WhatsAppService {
           id: 'casual_notes',
           title: 'Casual Notes'
         }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: 'feature_suggestion',
+          title: '💡 Feature Idea'
+        }
       }
     ];
 
     return await this.sendInteractiveButtons(
       to,
       'Deun Daily Tracker',
-      `Welcome back, ${userName}! How can I help you today?`,
+      `Welcome back, ${userName}! How can I help you today?
+
+💬 Send "bye" to end session`,
       buttons
     );
   }
@@ -142,6 +151,13 @@ class WhatsAppService {
       {
         type: 'reply',
         reply: {
+          id: 'copy_task_to_date',
+          title: '📅 Copy Task to Date'
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
           id: 'export_sprint_data',
           title: '📊 Export Sprint Data'
         }
@@ -152,6 +168,94 @@ class WhatsAppService {
       to,
       'Additional Options',
       'More task management features:',
+      buttons
+    );
+  }
+
+  // Send task type selection menu
+  async sendTaskTypeMenu(to) {
+    const buttons = [
+      {
+        type: 'reply',
+        reply: {
+          id: 'task_type_sprint',
+          title: '🏃 Sprint Task'
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: 'task_type_non_sprint',
+          title: '📝 Non-Sprint Task'
+        }
+      }
+    ];
+
+    return await this.sendInteractiveButtons(
+      to,
+      'Task Type Selection',
+      'What type of task would you like to create?\n\n🏃 *Sprint Task:* Part of a specific sprint\n📝 *Non-Sprint Task:* Independent task not tied to sprints',
+      buttons
+    );
+  }
+
+  // Send view options menu
+  async sendViewOptionsMenu(to) {
+    const buttons = [
+      {
+        type: 'reply',
+        reply: {
+          id: 'view_sprint_tasks',
+          title: '🏃 Sprint Tasks'
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: 'view_non_sprint_tasks',
+          title: '📝 Non-Sprint Tasks'
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: 'view_all_tasks',
+          title: '📋 All Tasks'
+        }
+      }
+    ];
+
+    return await this.sendInteractiveButtons(
+      to,
+      'View Tasks Options',
+      'What type of tasks would you like to view?',
+      buttons
+    );
+  }
+
+  // Send non-sprint view options
+  async sendNonSprintViewOptions(to) {
+    const buttons = [
+      {
+        type: 'reply',
+        reply: {
+          id: 'non_sprint_daily',
+          title: '📅 Specific Date'
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: 'non_sprint_range',
+          title: '📊 Date Range'
+        }
+      }
+    ];
+
+    return await this.sendInteractiveButtons(
+      to,
+      'Non-Sprint Tasks View',
+      'How would you like to view non-sprint tasks?\n\n📅 *Specific Date:* Tasks for one day\n📊 *Date Range:* Tasks for a period (e.g., last 2 weeks)',
       buttons
     );
   }
@@ -365,6 +469,54 @@ class WhatsAppService {
       default:
         return 'application/octet-stream';
     }
+  }
+
+  // Send copy date selection menu
+  async sendCopyDateSelectionMenu(phoneNumber) {
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const weekAgo = new Date(today);
+    weekAgo.setDate(weekAgo.getDate() - 7);
+    
+    const formatDate = (date) => date.toISOString().split('T')[0];
+    
+    const interactiveMessage = {
+      type: 'interactive',
+      interactive: {
+        type: 'button',
+        body: {
+          text: '📅 Select the date to copy tasks FROM:'
+        },
+        action: {
+          buttons: [
+            {
+              type: 'reply',
+              reply: {
+                id: `copy_date_${formatDate(yesterday)}`,
+                title: `Yesterday (${formatDate(yesterday)})`
+              }
+            },
+            {
+              type: 'reply',
+              reply: {
+                id: `copy_date_${formatDate(weekAgo)}`,
+                title: `Week ago (${formatDate(weekAgo)})`
+              }
+            },
+            {
+              type: 'reply',
+              reply: {
+                id: 'copy_date_custom',
+                title: 'Custom Date'
+              }
+            }
+          ]
+        }
+      }
+    };
+    
+    return this.sendMessage(phoneNumber, interactiveMessage);
   }
 }
 

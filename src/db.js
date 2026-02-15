@@ -22,49 +22,45 @@ pool.on('error', (err) => {
 // Initialize database tables
 const initDatabase = async () => {
   try {
-    // Create users table
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS users (
-        id SERIAL PRIMARY KEY,
-        phone_number VARCHAR(20) UNIQUE NOT NULL,
-        name VARCHAR(100),
-        created_at TIMESTAMP DEFAULT NOW()
-      )
-    `);
+    // Production-safe: Only add columns if they don't exist
+    // Do not create tables or constraints for existing production database
+    
+    // Add name column if it doesn't exist (safe for production)
+    try {
+      await pool.query(`
+        ALTER TABLE users 
+        ADD COLUMN IF NOT EXISTS name VARCHAR(100)
+      `);
+    } catch (error) {
+      console.log('Users table name column already exists or other issue:', error.message);
+    }
 
-    // Add name column to existing users table if it doesn't exist
-    await pool.query(`
-      ALTER TABLE users 
-      ADD COLUMN IF NOT EXISTS name VARCHAR(100)
-    `);
+    // Add task_type column if it doesn't exist (safe for production)
+    try {
+      await pool.query(`
+        ALTER TABLE tasks 
+        ADD COLUMN IF NOT EXISTS task_type VARCHAR(20) DEFAULT 'sprint'
+      `);
+    } catch (error) {
+      console.log('Tasks table task_type column already exists or other issue:', error.message);
+    }
 
-    // Create tasks table
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS tasks (
-        id SERIAL PRIMARY KEY,
-        task_id VARCHAR(50) UNIQUE NOT NULL,
-        phone_number VARCHAR(20) NOT NULL,
-        sprint_number INT NOT NULL,
-        task_name TEXT NOT NULL,
-        status VARCHAR(50) DEFAULT 'Not Started',
-        remarks TEXT,
-        task_date DATE NOT NULL,
-        created_at TIMESTAMP DEFAULT NOW(),
-        FOREIGN KEY (phone_number) REFERENCES users(phone_number) ON DELETE CASCADE
-      )
-    `);
-
-    // Create feature_ideas table
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS feature_ideas (
-        id SERIAL PRIMARY KEY,
-        phone_number VARCHAR(20) NOT NULL,
-        user_name VARCHAR(100),
-        feature_idea TEXT NOT NULL,
-        created_at TIMESTAMP DEFAULT NOW(),
-        FOREIGN KEY (phone_number) REFERENCES users(phone_number) ON DELETE CASCADE
-      )
-    `);
+    // Create notes table for daily notes
+    try {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS notes (
+          id SERIAL PRIMARY KEY,
+          note_id VARCHAR(50) UNIQUE NOT NULL,
+          phone_number VARCHAR(20) NOT NULL,
+          user_name VARCHAR(100),
+          note_content TEXT NOT NULL,
+          note_date DATE NOT NULL,
+          created_at TIMESTAMP DEFAULT NOW()
+        )
+      `);
+    } catch (error) {
+      console.log('Notes table creation issue:', error.message);
+    }
 
     console.log('Database tables initialized successfully');
   } catch (error) {

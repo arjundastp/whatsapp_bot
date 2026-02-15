@@ -2,6 +2,7 @@ import whatsappService from '../services/whatsappService.js';
 import taskService from '../services/taskService.js';
 import userService from '../services/userService.js';
 import fileService from '../services/fileService.js';
+import noteService from '../services/noteService.js';
 
 // User conversation states
 const userStates = new Map();
@@ -37,7 +38,10 @@ class WebhookController {
             if (change.field === 'messages') {
               const messages = change.value.messages;
               for (const message of messages || []) {
-                await this.processMessage(message, change.value);
+                // Only process actual incoming messages from users, not status updates
+                if (message.type && ['text', 'interactive', 'image', 'document', 'audio', 'video'].includes(message.type)) {
+                  await this.processMessage(message, change.value);
+                }
               }
             }
           }
@@ -58,6 +62,18 @@ class WebhookController {
     try {
       const from = message.from;
       const messageType = message.type;
+
+      // Check for maintenance mode in production
+      if (process.env.NODE_ENV != 'production'&& !from.endsWith('98947')) {
+        await whatsappService.sendTextMessage(from, 
+          '🚧 **System Maintenance** 🚧\n\n' +
+          'We are currently performing system maintenance and updates.\n\n' +
+          '⏰ **Expected Resolution:** Soon\n' +
+          '📧 **For urgent matters:** Contact support: support@deun.in\n\n' +
+          'Thank you for your patience! 🙏'
+        );
+        return;
+      }
 
       // Ensure user exists in database
       const user = await userService.createOrGetUser(from);
@@ -82,9 +98,22 @@ class WebhookController {
         await whatsappService.sendTextMessage(from, 
           '🙏 Welcome to Deun Daily Tracker!\n\n' +
           'I\'m here to help you manage your daily tasks and sprints efficiently.\n\n' +
-          '📝 To get started, could you please tell me your name?'
+          '📝 To get started, could you please tell me your name?\n\n' +
+          '💬 Send "bye" to exit anytime'
         );
         userStates.set(from, { step: 'waiting_name' });
+        return;
+      }
+
+      // Check for exit commands
+      if (messageText && (messageText.toLowerCase() === 'stop' || messageText.toLowerCase() === 'bye')) {
+        await whatsappService.sendTextMessage(from, 
+          '👋 Goodbye! Thank you for using Deun Daily Tracker.\n\n' +
+          '🌟 Your tasks and notes are safely saved.\n' +
+          '💬 Send "hi" anytime to start a new session!\n\n' +
+          '✨ Have a productive day!'
+        );
+        userStates.delete(from); // Clear user state to end session
         return;
       }
 
@@ -114,14 +143,19 @@ class WebhookController {
             await whatsappService.sendUpdateTaskStatusMenu(from);
             userStates.set(from, { step: 'work_menu' });
           } else if (buttonReply === 'casual_notes') {
+            await this.sendNotesMenu(from, userName);
+            userStates.set(from, { step: 'notes_menu' });
+          } else if (buttonReply === 'feature_suggestion') {
             await whatsappService.sendTextMessage(from, 
-              `📝 Hi ${userName}! The Casual Notes feature is coming soon! 🚀\n\n` +
-              `💡 We'd love your input! How do you think the Casual Notes feature should work?\n\n` +
-              `*Share your ideas:*\n` +
-              `• What should it do?\n` +
-              `• How should it be organized?\n` +
-              `• Any specific features you'd want?\n\n` +
-              `✨ Your feedback will help us build something amazing!`
+              `💡 Share Your Feature Ideas!\n\n` +
+              `We'd love to hear your suggestions for improving the bot! 🚀\n\n` +
+              `*What features would you like to see?*\n` +
+              `• New functionality\n` +
+              `• UI improvements\n` +
+              `• Workflow enhancements\n` +
+              `• Any other ideas\n\n` +
+              `✨ Just describe your idea and we'll consider it for future updates!\n\n` +
+              `💬 Send "bye" to end session`
             );
             userStates.set(from, { step: 'waiting_feature_idea' });
           } else {
@@ -129,8 +163,82 @@ class WebhookController {
           }
           break;
 
+        case 'notes_menu':
+          await this.handleNotesMenuSelection(from, buttonReply, userName);
+          break;
+
+        case 'waiting_notes_view_selection':
+          await this.handleNotesViewSelection(from, buttonReply, userName);
+          break;
+
+        case 'waiting_note_content':
+          await this.handleNoteContent(from, messageText);
+          break;
+
+        case 'waiting_date_for_notes_view':
+          if (buttonReply.startsWith('view_date_')) {
+            await this.handleDateForNotesView(from, buttonReply);
+          } else {
+            await this.handleDateForNotesView(from, messageText);
+          }
+          break;
+
+        case 'waiting_notes_date_range_start':
+          await this.handleNotesDateRangeStart(from, messageText);
+          break;
+
+        case 'waiting_notes_date_range_end':
+          await this.handleNotesDateRangeEnd(from, messageText);
+          break;
+
         case 'work_menu':
           await this.handleWorkMenuSelection(from, buttonReply);
+          break;
+
+        case 'waiting_task_type':
+          if (buttonReply.startsWith('task_type_')) {
+            await this.handleTaskTypeSelection(from, buttonReply);
+          }
+          break;
+
+        case 'waiting_view_options':
+          if (buttonReply.startsWith('view_')) {
+            await this.handleViewOptionsSelection(from, buttonReply);
+          }
+          break;
+
+        case 'waiting_non_sprint_view':
+          if (buttonReply.startsWith('non_sprint_')) {
+            await this.handleNonSprintViewSelection(from, buttonReply);
+          }
+          break;
+
+        case 'waiting_date_range_start':
+          await this.handleDateRangeStart(from, messageText);
+          break;
+
+        case 'waiting_date_range_end':
+          await this.handleDateRangeEnd(from, messageText);
+          break;
+
+        case 'waiting_copy_task_selection':
+          if (buttonReply.startsWith('copy_task_') || buttonReply === 'search_task_copy' || buttonReply.startsWith('page_copy_')) {
+            await this.handleCopyTaskSelection(from, buttonReply);
+          } else {
+            await this.handleCopyTaskSearch(from, messageText);
+          }
+          break;
+
+        case 'waiting_copy_target_date':
+          await this.handleCopyTargetDate(from, messageText);
+          break;
+
+        case 'waiting_date_for_copy':
+          if (buttonReply.startsWith('copy_date_')) {
+            await this.handleCopyDateSelection(from, buttonReply);
+          } else {
+            await this.handleCopyDateSelection(from, messageText);
+          }
           break;
 
         case 'waiting_date_for_daily_updates':
@@ -264,10 +372,22 @@ class WebhookController {
 
   // Handle name input from new users
   async handleNameInput(from, nameText) {
+    // Check for exit commands
+    if (nameText && (nameText.toLowerCase() === 'stop' || nameText.toLowerCase() === 'bye')) {
+      await whatsappService.sendTextMessage(from, 
+        '👋 Goodbye! Feel free to return anytime.\n\n' +
+        '💬 Send "hi" to start fresh!\n\n' +
+        '✨ Have a great day!'
+      );
+      userStates.delete(from);
+      return;
+    }
+
     if (!nameText || nameText.length < 2) {
       await whatsappService.sendTextMessage(from, 
         '⚠️ Please enter a valid name with at least 2 characters.\n\n' +
-        '📝 What should I call you?'
+        '📝 What should I call you?\n\n' +
+        '💬 Send "bye" to end session'
       );
       return;
     }
@@ -303,7 +423,8 @@ class WebhookController {
 
     switch (buttonReply) {
       case 'view_daily_updates':
-        await this.sendDateSelectionForView(from, 'daily');
+        await whatsappService.sendViewOptionsMenu(from);
+        userStates.set(from, { step: 'waiting_view_options', data: { viewType: 'daily' } });
         break;
 
       case 'view_sprint_updates':
@@ -312,13 +433,18 @@ class WebhookController {
         break;
 
       case 'add_daily_update':
-        await whatsappService.sendTextMessage(from, `Let's create a new task, ${userName}! 🎆\n\nPlease enter the sprint number:\n\n*Example:* 1, 2, 3, etc.`);
-        userStates.set(from, { step: 'waiting_sprint_for_add' });
+        await whatsappService.sendTaskTypeMenu(from);
+        userStates.set(from, { step: 'waiting_task_type' });
         break;
 
       case 'update_task_status':
         await whatsappService.sendTextMessage(from, `Let's update a task status, ${userName}! 🔄\n\nFirst, which date do you want to check tasks for?`);
         await this.sendDateSelectionForTaskUpdate(from);
+        break;
+
+      case 'copy_task_to_date':
+        await whatsappService.sendTextMessage(from, `Let's copy a task to another date, ${userName}! 📅\n\nFirst, which date do you want to select a task from?`);
+        await this.sendDateSelectionForCopy(from);
         break;
 
       case 'export_sprint_data':
@@ -346,10 +472,26 @@ class WebhookController {
       
       // Extract date from button reply
       const selectedDate = dateText.replace('view_date_', '');
-      const tasks = await taskService.getTasksByPhoneAndDate(from, selectedDate);
+      const viewType = currentState.data?.type || 'all';
+      
+      let tasks = [];
+      let title = '';
+      
+      if (viewType === 'sprint') {
+        tasks = await taskService.getTasksByPhoneAndDate(from, selectedDate);
+        tasks = tasks.filter(task => task.task_type === 'sprint');
+        title = 'Sprint Tasks';
+      } else if (viewType === 'non-sprint') {
+        tasks = await taskService.getNonSprintTasksByPhoneAndDate(from, selectedDate);
+        title = 'Non-Sprint Tasks';
+      } else {
+        tasks = await taskService.getAllTasksByPhoneAndDate(from, selectedDate);
+        title = 'All Tasks';
+      }
+      
       const formattedTasks = taskService.formatTasksForDisplay(tasks);
       
-      await whatsappService.sendTextMessage(from, `*Daily Updates for ${selectedDate}:*\n\n${formattedTasks}`);
+      await whatsappService.sendTextMessage(from, `*${title} for ${selectedDate}:*\n\n${formattedTasks}`);
       await whatsappService.sendMainMenu(from);
       userStates.set(from, { step: 'main_menu' });
       return;
@@ -363,10 +505,25 @@ class WebhookController {
       return;
     }
 
-    const tasks = await taskService.getTasksByPhoneAndDate(from, dateText);
+    const viewType = currentState.data?.type || 'all';
+    let tasks = [];
+    let title = '';
+    
+    if (viewType === 'sprint') {
+      tasks = await taskService.getTasksByPhoneAndDate(from, dateText);
+      tasks = tasks.filter(task => task.task_type === 'sprint');
+      title = 'Sprint Tasks';
+    } else if (viewType === 'non-sprint') {
+      tasks = await taskService.getNonSprintTasksByPhoneAndDate(from, dateText);
+      title = 'Non-Sprint Tasks';
+    } else {
+      tasks = await taskService.getAllTasksByPhoneAndDate(from, dateText);
+      title = 'All Tasks';
+    }
+    
     const formattedTasks = taskService.formatTasksForDisplay(tasks);
     
-    await whatsappService.sendTextMessage(from, `📅 *Daily Tasks for ${selectedDate}*\n\n${formattedTasks}`);
+    await whatsappService.sendTextMessage(from, `📅 *${title} for ${dateText}*\n\n${formattedTasks}`);
     await whatsappService.sendMainMenu(from);
     userStates.set(from, { step: 'main_menu' });
   }
@@ -397,10 +554,13 @@ class WebhookController {
       return;
     }
 
+    const currentState = userStates.get(from);
+    const taskType = currentState.data?.taskType || 'sprint';
+
     await whatsappService.sendDateSelectionMenu(from);
     userStates.set(from, { 
       step: 'waiting_date_for_add', 
-      data: { sprintNumber } 
+      data: { sprintNumber, taskType } 
     });
   }
 
@@ -425,6 +585,39 @@ class WebhookController {
       step: 'waiting_task_name', 
       data: { ...currentState.data, taskDate: selectedDate } 
     });
+  }
+
+  // Handle copy date selection
+  async handleCopyDateSelection(from, input) {
+    let selectedDate;
+    
+    if (input.startsWith('copy_date_')) {
+      if (input === 'copy_date_custom') {
+        await whatsappService.sendTextMessage(from, 'Please enter the date in the format: *YYYY-MM-DD*\n\n📅 *Examples:*\n• 2026-02-15\n• 2026-03-01');
+        return;
+      }
+      selectedDate = input.replace('copy_date_', '');
+    } else {
+      // Custom date input
+      const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+      if (!dateRegex.test(input)) {
+        await whatsappService.sendTextMessage(from, '⚠️ Invalid date format!\n\nPlease enter date in YYYY-MM-DD format:\n\n*Examples:* 2026-02-15, 2026-03-01');
+        return;
+      }
+      selectedDate = input;
+    }
+    
+    // Get tasks for the selected date
+    const tasks = await taskService.getAllTasksByPhoneAndDate(from, selectedDate);
+    
+    if (tasks.length === 0) {
+      await whatsappService.sendTextMessage(from, `📋 No tasks found for ${selectedDate}\n\nWould you like to:\n• Try a different date\n• Send "hi" to return to main menu`);
+      userStates.set(from, { step: 'main_menu' });
+      return;
+    }
+    
+    // Show available tasks for copying
+    await this.sendCopyTaskSelectionMenu(from, tasks, selectedDate, 0);
   }
 
   // Send date selection for viewing tasks
@@ -684,7 +877,7 @@ class WebhookController {
   // Handle task remarks input
   async handleTaskRemarks(from, remarksText) {
     const currentState = userStates.get(from);
-    const { sprintNumber, taskDate, taskName, taskId } = currentState.data;
+    const { sprintNumber, taskDate, taskName, taskId, taskType } = currentState.data;
     
     // Handle skip or empty remarks
     const remarks = (remarksText && remarksText.toLowerCase() !== 'skip') ? remarksText : '';
@@ -693,17 +886,20 @@ class WebhookController {
     const newTask = await taskService.createTask({
       taskId,
       phoneNumber: from,
-      sprintNumber,
+      sprintNumber: taskType === 'sprint' ? sprintNumber : null,
       taskName,
       taskDate,
+      taskType,
       remarks
     });
+
+    const taskTypeDisplay = taskType === 'sprint' ? `Sprint ${sprintNumber}` : 'Non-Sprint';
 
     await whatsappService.sendTextMessage(from, 
       `✅ *Task Created Successfully!*\n\n` +
       `🏷️ *Task ID:* ${newTask.task_id}\n` +
       `📝 *Task Name:* ${newTask.task_name}\n` +
-      `🏃‍♂️ *Sprint:* ${newTask.sprint_number}\n` +
+      `🏷️ *Type:* ${taskTypeDisplay}\n` +
       `📅 *Date:* ${newTask.task_date}\n` +
       `🟡 *Status:* ${newTask.status}` +
       (newTask.remarks ? `\n📋 *Remarks:* ${newTask.remarks}` : '')
@@ -1164,6 +1360,17 @@ class WebhookController {
 
   // Handle feature idea input
   async handleFeatureIdea(from, ideaText) {
+    // Check for exit commands
+    if (ideaText && (ideaText.toLowerCase() === 'stop' || ideaText.toLowerCase() === 'bye')) {
+      await whatsappService.sendTextMessage(from, 
+        '👋 Goodbye! Thank you for considering sharing your ideas.\n\n' +
+        '💬 Send "hi" anytime to return!\n\n' +
+        '✨ Have a wonderful day!'
+      );
+      userStates.delete(from);
+      return;
+    }
+
     if (!ideaText || ideaText.length < 5) {
       await whatsappService.sendTextMessage(from, 
         '💭 Please share a bit more detail about your idea!\n\n' +
@@ -1201,6 +1408,611 @@ class WebhookController {
         `We appreciate your feedback and will consider it for the Casual Notes feature.\n\n` +
         `If you wish to perform anything else, just send *\"hi\"* to continue.`
       );
+      userStates.set(from, { step: 'main_menu' });
+    }
+  }
+
+  // Handle task type selection
+  async handleTaskTypeSelection(from, buttonReply) {
+    const taskType = buttonReply === 'task_type_sprint' ? 'sprint' : 'non-sprint';
+    
+    if (taskType === 'sprint') {
+      const user = await userService.getUserByPhoneNumber(from);
+      const userName = user?.name || 'there';
+      await whatsappService.sendTextMessage(from, `Let's create a Sprint task, ${userName}! 🏃\n\nPlease enter the sprint number:\n\n*Example:* 1, 2, 3, etc.`);
+      userStates.set(from, { step: 'waiting_sprint_for_add', data: { taskType } });
+    } else {
+      await whatsappService.sendDateSelectionMenu(from);
+      userStates.set(from, { step: 'waiting_date_for_add', data: { taskType } });
+    }
+  }
+
+  // Handle view options selection
+  async handleViewOptionsSelection(from, buttonReply) {
+    const currentState = userStates.get(from);
+    const { viewType } = currentState.data;
+    
+    if (buttonReply === 'view_sprint_tasks') {
+      if (viewType === 'daily') {
+        await this.sendDateSelectionForView(from, 'sprint');
+      } else {
+        await whatsappService.sendTextMessage(from, 'Please enter the sprint number to view:\n\n*Example:* 1, 2, 3, etc.');
+        userStates.set(from, { step: 'waiting_sprint_for_updates' });
+      }
+    } else if (buttonReply === 'view_non_sprint_tasks') {
+      await whatsappService.sendNonSprintViewOptions(from);
+      userStates.set(from, { step: 'waiting_non_sprint_view' });
+    } else if (buttonReply === 'view_all_tasks') {
+      await this.sendDateSelectionForView(from, 'all');
+    }
+  }
+
+  // Handle non-sprint view selection
+  async handleNonSprintViewSelection(from, buttonReply) {
+    if (buttonReply === 'non_sprint_daily') {
+      await this.sendDateSelectionForView(from, 'non-sprint');
+    } else if (buttonReply === 'non_sprint_range') {
+      await whatsappService.sendTextMessage(from, 
+        'Please enter the start date for the range (YYYY-MM-DD):\n\n' +
+        '*Examples:*\n' +
+        '• 2026-02-01 (First of February)\n' +
+        '• 2026-02-08 (Start of last week)'
+      );
+      userStates.set(from, { step: 'waiting_date_range_start' });
+    }
+  }
+
+  // Handle date range start
+  async handleDateRangeStart(from, startDateText) {
+    const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+    
+    if (!dateRegex.test(startDateText)) {
+      await whatsappService.sendTextMessage(from, '⚠️ Invalid date format!\n\nPlease enter the start date as: *YYYY-MM-DD*\n\n*Examples:* 2026-02-01, 2026-02-08');
+      return;
+    }
+
+    await whatsappService.sendTextMessage(from, 
+      `Start date set: ${startDateText}\n\n` +
+      'Now please enter the end date (YYYY-MM-DD):\n\n' +
+      '*Examples:*\n' +
+      `• ${new Date().toISOString().split('T')[0]} (Today)\n` +
+      `• ${new Date(Date.now() + 7*24*60*60*1000).toISOString().split('T')[0]} (Next Week)`
+    );
+    
+    userStates.set(from, { step: 'waiting_date_range_end', data: { startDate: startDateText } });
+  }
+
+  // Handle date range end
+  async handleDateRangeEnd(from, endDateText) {
+    const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+    
+    if (!dateRegex.test(endDateText)) {
+      await whatsappService.sendTextMessage(from, '⚠️ Invalid date format!\n\nPlease enter the end date as: *YYYY-MM-DD*\n\n*Examples:* 2026-02-15, 2026-02-22');
+      return;
+    }
+
+    const currentState = userStates.get(from);
+    const { startDate } = currentState.data;
+    
+    // Validate date range
+    if (new Date(endDateText) < new Date(startDate)) {
+      await whatsappService.sendTextMessage(from, '⚠️ End date cannot be before start date!\n\nPlease enter a valid end date:');
+      return;
+    }
+
+    try {
+      const tasks = await taskService.getNonSprintTasksByDateRange(from, startDate, endDateText);
+      const formattedTasks = taskService.formatTasksForDisplay(tasks);
+      
+      await whatsappService.sendTextMessage(from, `📝 *Non-Sprint Tasks from ${startDate} to ${endDateText}:*\n\n${formattedTasks}`);
+      await whatsappService.sendMainMenu(from);
+      userStates.set(from, { step: 'main_menu' });
+    } catch (error) {
+      console.error('Error getting non-sprint tasks by date range:', error);
+      await whatsappService.sendTextMessage(from, '❌ Error retrieving tasks. Please try again later.');
+      userStates.set(from, { step: 'main_menu' });
+    }
+  }
+
+  // Send date selection for task copy
+  async sendDateSelectionForCopy(from) {
+    const today = new Date();
+    const todayStr = today.toISOString().split('T')[0];
+    
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const yesterdayStr = yesterday.toISOString().split('T')[0];
+
+    const buttons = [
+      {
+        type: 'reply',
+        reply: {
+          id: `copy_date_${todayStr}`,
+          title: `📅 Today`
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: `copy_date_${yesterdayStr}`,
+          title: `📆 Yesterday`
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: 'copy_date_custom',
+          title: '📝 Custom Date'
+        }
+      }
+    ];
+
+    await whatsappService.sendInteractiveButtons(
+      from,
+      'Select Source Date 📅',
+      `Which date should I look for tasks to copy?\n\n📅 *Today:* ${todayStr}\n📆 *Yesterday:* ${yesterdayStr}\n📝 *Custom:* Enter any date`,
+      buttons
+    );
+    
+    userStates.set(from, { step: 'waiting_date_for_copy' });
+  }
+
+  // Handle copy task selection
+  async handleCopyTaskSelection(from, buttonReply) {
+    const currentState = userStates.get(from);
+    const { tasks, selectedDate } = currentState.data;
+    
+    if (buttonReply.startsWith('copy_task_')) {
+      const taskId = buttonReply.replace('copy_task_', '');
+      const selectedTask = tasks.find(task => task.task_id === taskId);
+      
+      if (selectedTask) {
+        await whatsappService.sendTextMessage(from, 
+          `📅 Selected Task to Copy:\n\n` +
+          `🏷️ *Task ID:* ${selectedTask.task_id}\n` +
+          `📝 *Name:* ${selectedTask.task_name}\n` +
+          `🔄 *Status:* ${selectedTask.status}\n` +
+          `📅 *Current Date:* ${selectedTask.task_date}\n\n` +
+          `Please enter the target date (YYYY-MM-DD):\n\n` +
+          `*Examples:*\n` +
+          `• ${new Date(Date.now() + 24*60*60*1000).toISOString().split('T')[0]} (Tomorrow)\n` +
+          `• 2026-02-20 (Specific date)`
+        );
+        
+        userStates.set(from, { 
+          step: 'waiting_copy_target_date', 
+          data: { taskToCopy: selectedTask } 
+        });
+      }
+    } else if (buttonReply.startsWith('page_copy_')) {
+      const newPage = parseInt(buttonReply.replace('page_copy_', ''));
+      await this.sendCopyTaskSelectionMenu(from, tasks, selectedDate, newPage);
+    } else if (buttonReply === 'search_task_copy') {
+      await whatsappService.sendTextMessage(from, 'Please enter the *Task ID* or *Task Name* to search:\n\n*Example:* TASK-123 or "Bug fix"');
+      userStates.set(from, { step: 'waiting_copy_task_search' });
+    }
+  }
+
+  // Handle copy target date
+  async handleCopyTargetDate(from, targetDateText) {
+    const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+    
+    if (!dateRegex.test(targetDateText)) {
+      await whatsappService.sendTextMessage(from, '⚠️ Invalid date format!\n\nPlease enter the target date as: *YYYY-MM-DD*\n\n*Examples:* 2026-02-16, 2026-02-20');
+      return;
+    }
+
+    const currentState = userStates.get(from);
+    const { taskToCopy } = currentState.data;
+    
+    try {
+      const result = await taskService.copyTaskToDate(taskToCopy.task_id, from, targetDateText);
+      
+      const user = await userService.getUserByPhoneNumber(from);
+      const userName = user?.name || 'there';
+      
+      await whatsappService.sendTextMessage(from, 
+        `✅ *Task Copied Successfully, ${userName}!* 🎉\n\n` +
+        `📋 *Original Task:*\n` +
+        `• ID: ${result.originalTask.task_id}\n` +
+        `• Date: ${result.originalTask.task_date}\n\n` +
+        `🆕 *New Task Created:*\n` +
+        `• ID: ${result.copiedTask.task_id}\n` +
+        `• Date: ${result.copiedTask.task_date}\n` +
+        `• Status: ${result.copiedTask.status}\n\n` +
+        `📝 *Note:* The copied task status has been retained from the original task.\n\n` +
+        `If you wish to perform anything else, just send *\"hi\"* to continue.`
+      );
+      
+      userStates.set(from, { step: 'main_menu' });
+      
+    } catch (error) {
+      console.error('Error copying task:', error);
+      await whatsappService.sendTextMessage(from, '❌ Error copying task. Please try again later or send "hi" to return to main menu.');
+      userStates.set(from, { step: 'main_menu' });
+    }
+  }
+
+  // Send copy task selection menu
+  async sendCopyTaskSelectionMenu(from, tasks, selectedDate, page = 0) {
+    const maxButtonsPerPage = 2;
+    const startIndex = page * maxButtonsPerPage;
+    const endIndex = Math.min(startIndex + maxButtonsPerPage, tasks.length);
+    const paginatedTasks = tasks.slice(startIndex, endIndex);
+    
+    const buttons = paginatedTasks.map(task => ({
+      type: 'reply',
+      reply: {
+        id: `copy_task_${task.task_id}`,
+        title: `📅 ${task.task_id}`
+      }
+    }));
+    
+    // Add pagination or search button
+    if (tasks.length > maxButtonsPerPage) {
+      if (endIndex < tasks.length) {
+        buttons.push({
+          type: 'reply',
+          reply: {
+            id: `page_copy_${page + 1}`,
+            title: `➡️ More (${endIndex}/${tasks.length})`
+          }
+        });
+      } else {
+        buttons.push({
+          type: 'reply',
+          reply: {
+            id: 'search_task_copy',
+            title: '🔍 Search by ID'
+          }
+        });
+      }
+    } else {
+      buttons.push({
+        type: 'reply',
+        reply: {
+          id: 'search_task_copy',
+          title: '🔍 Search by ID'
+        }
+      });
+    }
+    
+    let taskList = `Tasks for *${selectedDate}*:\n\n`;
+    paginatedTasks.forEach((task, index) => {
+      taskList += `📅 *${task.task_id}* - ${task.task_name}\n🔄 Status: ${task.status}\n`;
+      taskList += `🏷️ Type: ${task.task_type === 'sprint' ? `Sprint ${task.sprint_number}` : 'Non-Sprint'}\n`;
+      if (task.remarks) {
+        taskList += `📝 Remarks: ${task.remarks}\n`;
+      }
+      taskList += '\n';
+    });
+    
+    if (tasks.length > maxButtonsPerPage) {
+      taskList += `Showing ${startIndex + 1}-${endIndex} of ${tasks.length} tasks`;
+    }
+    
+    await whatsappService.sendInteractiveButtons(
+      from,
+      'Select Task to Copy 📅',
+      taskList,
+      buttons
+    );
+    
+    userStates.set(from, { 
+      step: 'waiting_copy_task_selection',
+      data: { tasks, selectedDate, currentPage: page }
+    });
+  }
+
+  // Send notes menu
+  async sendNotesMenu(from, userName) {
+    const buttons = [
+      {
+        type: 'reply',
+        reply: {
+          id: 'view_notes',
+          title: '👀 View Notes'
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: 'add_note',
+          title: '📝 Add Note'
+        }
+      }
+    ];
+
+    await whatsappService.sendInteractiveButtons(
+      from,
+      'Daily Notes 📝',
+      `Hi ${userName}! What would you like to do?`,
+      buttons
+    );
+  }
+
+  // Handle notes menu selection
+  async handleNotesMenuSelection(from, buttonReply, userName) {
+    if (buttonReply === 'add_note') {
+      await whatsappService.sendTextMessage(from, 
+        `📝 Add a New Note\n\n` +
+        `Write your thoughts, ideas, reminders, or anything you'd like to remember!\n\n` +
+        `✍️ *Just type your note and I'll save it for today.*\n\n` +
+        `💬 Send "bye" to end session`
+      );
+      userStates.set(from, { step: 'waiting_note_content' });
+    } else if (buttonReply === 'view_notes') {
+      await this.sendNotesViewMenu(from);
+    } else {
+      await whatsappService.sendMainMenu(from, userName);
+      userStates.set(from, { step: 'main_menu' });
+    }
+  }
+
+  // Send notes view menu
+  async sendNotesViewMenu(from) {
+    const buttons = [
+      {
+        type: 'reply',
+        reply: {
+          id: 'today_notes',
+          title: '📅 Today\'s Notes'
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: 'recent_notes',
+          title: '📋 Recent Notes'
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: 'date_notes',
+          title: '🗓️ Specific Date'
+        }
+      }
+    ];
+
+    await whatsappService.sendInteractiveButtons(
+      from,
+      'View Notes 👀',
+      'Which notes would you like to see?',
+      buttons
+    );
+    
+    userStates.set(from, { step: 'waiting_notes_view_selection' });
+  }
+
+  // Handle notes view selection
+  async handleNotesViewSelection(from, buttonReply, userName) {
+    const user = await userService.createOrGetUser(from);
+    
+    if (buttonReply === 'today_notes') {
+      const today = new Date().toISOString().split('T')[0];
+      const notes = await noteService.getNotesByPhoneAndDate(from, today);
+      const formattedNotes = noteService.formatNotesForDisplay(notes);
+      
+      await whatsappService.sendTextMessage(from, 
+        `📅 *Today's Notes (${today}):*\n\n${formattedNotes}`
+      );
+      await whatsappService.sendMainMenu(from, user.name);
+      userStates.set(from, { step: 'main_menu' });
+    } else if (buttonReply === 'recent_notes') {
+      const notes = await noteService.getRecentNotes(from, 10);
+      const formattedNotes = noteService.formatNotesForDisplay(notes);
+      
+      await whatsappService.sendTextMessage(from, 
+        `📋 *Your Recent Notes*\n\n${formattedNotes}\n\n` +
+        `💡 *Tip:* Use "Specific Date" to see notes for particular dates!`
+      );
+      await whatsappService.sendMainMenu(from, user.name);
+      userStates.set(from, { step: 'main_menu' });
+    } else if (buttonReply === 'date_notes') {
+      await this.sendDateSelectionForNotes(from);
+    } else {
+      await whatsappService.sendMainMenu(from, userName);
+      userStates.set(from, { step: 'main_menu' });
+    }
+  }
+
+  // Handle note content input
+  async handleNoteContent(from, noteContent) {
+    // Check for exit commands
+    if (noteContent && (noteContent.toLowerCase() === 'stop' || noteContent.toLowerCase() === 'bye')) {
+      await whatsappService.sendTextMessage(from, 
+        '👋 Goodbye! Your existing notes are safely saved.\n\n' +
+        '💬 Send "hi" to return anytime!\n\n' +
+        '✨ Take care!'
+      );
+      userStates.delete(from);
+      return;
+    }
+
+    if (!noteContent || noteContent.trim().length === 0) {
+      await whatsappService.sendTextMessage(from, '⚠️ Please enter some content for your note!');
+      return;
+    }
+
+    const user = await userService.createOrGetUser(from);
+    const today = new Date().toISOString().split('T')[0];
+    
+    try {
+      const note = await noteService.createNote(
+        from,
+        user.name || 'User',
+        noteContent.trim(),
+        today
+      );
+
+      await whatsappService.sendTextMessage(from,
+        `✅ *Note Saved Successfully!*\n\n` +
+        `📅 *Date:* ${today}\n` +
+        `📝 *Content:* ${noteContent}\n\n` +
+        `🎉 Your note has been saved and can be viewed anytime!`
+      );
+      
+      await whatsappService.sendMainMenu(from, user.name);
+      userStates.set(from, { step: 'main_menu' });
+    } catch (error) {
+      console.error('Error saving note:', error);
+      await whatsappService.sendTextMessage(from, '❌ Failed to save note. Please try again.');
+    }
+  }
+
+  // Send date selection for notes viewing
+  async sendDateSelectionForNotes(from) {
+    const today = new Date();
+    const todayStr = today.toISOString().split('T')[0];
+    
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const yesterdayStr = yesterday.toISOString().split('T')[0];
+
+    const buttons = [
+      {
+        type: 'reply',
+        reply: {
+          id: `view_date_${todayStr}`,
+          title: `📅 Today`
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: `view_date_${yesterdayStr}`,
+          title: `📆 Yesterday`
+        }
+      },
+      {
+        type: 'reply',
+        reply: {
+          id: 'view_date_range',
+          title: '📊 Date Range'
+        }
+      }
+    ];
+
+    await whatsappService.sendInteractiveButtons(
+      from,
+      'View Notes 👀',
+      `Which notes would you like to see?
+
+📅 *Today:* ${todayStr}
+📆 *Yesterday:* ${yesterdayStr}
+📊 *Date Range:* Choose custom range`,
+      buttons
+    );
+    
+    userStates.set(from, { step: 'waiting_date_for_notes_view' });
+  }
+
+  // Handle date selection for notes viewing
+  async handleDateForNotesView(from, input) {
+    const user = await userService.createOrGetUser(from);
+    
+    if (typeof input === 'string' && input.startsWith('view_date_')) {
+      if (input === 'view_date_range') {
+        await whatsappService.sendTextMessage(from, 
+          'Please enter the start date for the range (YYYY-MM-DD):\n\n' +
+          '*Examples:*\n' +
+          '• 2026-02-01 (First of February)\n' +
+          '• 2026-02-08 (Start of week)'
+        );
+        userStates.set(from, { step: 'waiting_notes_date_range_start' });
+        return;
+      }
+      
+      // Extract date from button reply
+      const selectedDate = input.replace('view_date_', '');
+      const notes = await noteService.getNotesByPhoneAndDate(from, selectedDate);
+      const formattedNotes = noteService.formatNotesForDisplay(notes);
+      
+      await whatsappService.sendTextMessage(from, 
+        `📝 *Notes for ${selectedDate}:*
+
+${formattedNotes}`
+      );
+      await whatsappService.sendMainMenu(from, user.name);
+      userStates.set(from, { step: 'main_menu' });
+      return;
+    }
+    
+    // Handle custom date input
+    const dateRegex = /^\\d{4}-\\d{2}-\\d{2}$/;
+    
+    if (!dateRegex.test(input)) {
+      await whatsappService.sendTextMessage(from, 'Invalid date format. Please enter date in YYYY-MM-DD format:');
+      return;
+    }
+
+    const notes = await noteService.getNotesByPhoneAndDate(from, input);
+    const formattedNotes = noteService.formatNotesForDisplay(notes);
+    
+    await whatsappService.sendTextMessage(from, 
+      `📝 *Notes for ${input}:*
+
+${formattedNotes}`
+    );
+    await whatsappService.sendMainMenu(from, user.name);
+    userStates.set(from, { step: 'main_menu' });
+  }
+
+  // Handle notes date range start
+  async handleNotesDateRangeStart(from, startDateText) {
+    const dateRegex = /^\\d{4}-\\d{2}-\\d{2}$/;
+    
+    if (!dateRegex.test(startDateText)) {
+      await whatsappService.sendTextMessage(from, '⚠️ Invalid date format!\n\nPlease enter the start date as: *YYYY-MM-DD*\n\n*Examples:* 2026-02-01, 2026-02-08');
+      return;
+    }
+
+    await whatsappService.sendTextMessage(from, 
+      `Start date set: ${startDateText}\n\n` +
+      'Now please enter the end date (YYYY-MM-DD):\n\n' +
+      '*Examples:*\n' +
+      `• ${new Date().toISOString().split('T')[0]} (Today)\n` +
+      `• ${new Date(Date.now() + 7*24*60*60*1000).toISOString().split('T')[0]} (Next Week)`
+    );
+    
+    userStates.set(from, { step: 'waiting_notes_date_range_end', data: { startDate: startDateText } });
+  }
+
+  // Handle notes date range end
+  async handleNotesDateRangeEnd(from, endDateText) {
+    const dateRegex = /^\\d{4}-\\d{2}-\\d{2}$/;
+    
+    if (!dateRegex.test(endDateText)) {
+      await whatsappService.sendTextMessage(from, '⚠️ Invalid date format!\n\nPlease enter the end date as: *YYYY-MM-DD*\n\n*Examples:* 2026-02-15, 2026-02-22');
+      return;
+    }
+
+    const currentState = userStates.get(from);
+    const { startDate } = currentState.data;
+    const user = await userService.createOrGetUser(from);
+    
+    // Validate date range
+    if (new Date(endDateText) < new Date(startDate)) {
+      await whatsappService.sendTextMessage(from, '⚠️ End date cannot be before start date!\n\nPlease enter a valid end date:');
+      return;
+    }
+
+    try {
+      const notes = await noteService.getNotesByDateRange(from, startDate, endDateText);
+      const formattedNotes = noteService.formatNotesForDisplay(notes);
+      
+      await whatsappService.sendTextMessage(from, 
+        `📝 *Notes from ${startDate} to ${endDateText}:*
+
+${formattedNotes}`
+      );
+      await whatsappService.sendMainMenu(from, user.name);
+      userStates.set(from, { step: 'main_menu' });
+    } catch (error) {
+      console.error('Error fetching notes by date range:', error);
+      await whatsappService.sendTextMessage(from, '❌ Error retrieving notes. Please try again.');
+      await whatsappService.sendMainMenu(from, user.name);
       userStates.set(from, { step: 'main_menu' });
     }
   }

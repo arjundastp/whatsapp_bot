@@ -4,13 +4,13 @@ class TaskService {
   
   // Create a new task
   async createTask(taskData) {
-    const { taskId, phoneNumber, sprintNumber, taskName, taskDate, remarks = '' } = taskData;
+    const { taskId, phoneNumber, sprintNumber = null, taskName, taskDate, taskType = 'sprint', remarks = '' } = taskData;
     
     try {
       const result = await pool.query(
-        `INSERT INTO tasks (task_id, phone_number, sprint_number, task_name, task_date, remarks) 
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [taskId, phoneNumber, sprintNumber, taskName, taskDate, remarks]
+        `INSERT INTO tasks (task_id, phone_number, sprint_number, task_name, task_type, task_date, remarks) 
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [taskId, phoneNumber, sprintNumber, taskName, taskType, taskDate, remarks]
       );
 
       return result.rows[0];
@@ -42,7 +42,7 @@ class TaskService {
     try {
       const result = await pool.query(
         `SELECT * FROM tasks 
-         WHERE phone_number = $1 AND sprint_number = $2 
+         WHERE phone_number = $1 AND sprint_number = $2 AND task_type = 'sprint'
          ORDER BY task_date DESC, created_at DESC`,
         [phoneNumber, sprintNumber]
       );
@@ -77,7 +77,7 @@ class TaskService {
       const result = await pool.query(
         `SELECT DISTINCT sprint_number, COUNT(*) as task_count
          FROM tasks 
-         WHERE phone_number = $1 
+         WHERE phone_number = $1 AND task_type = 'sprint' AND sprint_number IS NOT NULL
          GROUP BY sprint_number 
          ORDER BY sprint_number DESC`,
         [phoneNumber]
@@ -86,6 +86,111 @@ class TaskService {
       return result.rows;
     } catch (error) {
       console.error('Error getting available sprints:', error);
+      throw error;
+    }
+  }
+
+  // Get non-sprint tasks by phone number and date
+  async getNonSprintTasksByPhoneAndDate(phoneNumber, date) {
+    try {
+      const result = await pool.query(
+        `SELECT * FROM tasks 
+         WHERE phone_number = $1 AND task_date = $2 AND task_type = 'non-sprint'
+         ORDER BY created_at DESC`,
+        [phoneNumber, date]
+      );
+
+      return result.rows;
+    } catch (error) {
+      console.error('Error getting non-sprint tasks by phone and date:', error);
+      throw error;
+    }
+  }
+
+  // Get non-sprint tasks by date range
+  async getNonSprintTasksByDateRange(phoneNumber, startDate, endDate) {
+    try {
+      const result = await pool.query(
+        `SELECT * FROM tasks 
+         WHERE phone_number = $1 AND task_date BETWEEN $2 AND $3 AND task_type = 'non-sprint'
+         ORDER BY task_date DESC, created_at DESC`,
+        [phoneNumber, startDate, endDate]
+      );
+
+      return result.rows;
+    } catch (error) {
+      console.error('Error getting non-sprint tasks by date range:', error);
+      throw error;
+    }
+  }
+
+  // Copy task to new date
+  async copyTaskToDate(taskId, phoneNumber, newDate) {
+    try {
+      // Get original task
+      const originalTask = await pool.query(
+        'SELECT * FROM tasks WHERE task_id = $1 AND phone_number = $2',
+        [taskId, phoneNumber]
+      );
+
+      if (originalTask.rows.length === 0) {
+        throw new Error('Task not found');
+      }
+
+      const task = originalTask.rows[0];
+      
+      // Generate new task ID with suffix
+      const newTaskId = `${taskId}-${newDate.replace(/-/g, '')}`;
+      
+      // Check if new task ID already exists
+      const exists = await this.taskIdExists(newTaskId);
+      let finalTaskId = newTaskId;
+      let counter = 1;
+      
+      while (await this.taskIdExists(finalTaskId)) {
+        finalTaskId = `${newTaskId}-${counter}`;
+        counter++;
+      }
+
+      // Create new task with copied data
+      const result = await pool.query(
+        `INSERT INTO tasks (task_id, phone_number, sprint_number, task_name, task_type, status, remarks, task_date) 
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+        [
+          finalTaskId, 
+          task.phone_number, 
+          task.sprint_number, 
+          task.task_name, 
+          task.task_type,
+          task.status, // Copy original task status
+          `Copied from ${task.task_date}. Original remarks: ${task.remarks || 'None'}`, 
+          newDate
+        ]
+      );
+
+      return {
+        originalTask: task,
+        copiedTask: result.rows[0]
+      };
+    } catch (error) {
+      console.error('Error copying task to date:', error);
+      throw error;
+    }
+  }
+
+  // Get tasks by phone number and date (both sprint and non-sprint)
+  async getAllTasksByPhoneAndDate(phoneNumber, date) {
+    try {
+      const result = await pool.query(
+        `SELECT * FROM tasks 
+         WHERE phone_number = $1 AND task_date = $2 
+         ORDER BY task_type, created_at DESC`,
+        [phoneNumber, date]
+      );
+
+      return result.rows;
+    } catch (error) {
+      console.error('Error getting all tasks by phone and date:', error);
       throw error;
     }
   }
@@ -134,7 +239,7 @@ class TaskService {
     tasks.forEach((task, index) => {
       message += `${index + 1}. *Task ID:* ${task.task_id}\n`;
       message += `   *Name:* ${task.task_name}\n`;
-      message += `   *Sprint:* ${task.sprint_number}\n`;
+      message += `   *Type:* ${task.task_type === 'sprint' ? `Sprint ${task.sprint_number}` : 'Non-Sprint'}\n`;
       message += `   *Status:* ${task.status}\n`;
       message += `   *Date:* ${task.task_date}\n`;
       if (task.remarks) {
