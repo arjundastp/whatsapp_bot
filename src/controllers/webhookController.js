@@ -64,7 +64,7 @@ class WebhookController {
       const messageType = message.type;
 
       // Check for maintenance mode in production
-      if (process.env.NODE_ENV != 'production'&& !from.endsWith('98947')) {
+      if (true) {
         await whatsappService.sendTextMessage(from, 
           '🚧 **System Maintenance** 🚧\n\n' +
           'We are currently performing system maintenance and updates.\n\n' +
@@ -98,8 +98,7 @@ class WebhookController {
         await whatsappService.sendTextMessage(from, 
           '🙏 Welcome to Deun Daily Tracker!\n\n' +
           'I\'m here to help you manage your daily tasks and sprints efficiently.\n\n' +
-          '📝 To get started, could you please tell me your name?\n\n' +
-          '💬 Send "bye" to exit anytime'
+          '📝 To get started, could you please tell me your name?'
         );
         userStates.set(from, { step: 'waiting_name' });
         return;
@@ -154,8 +153,7 @@ class WebhookController {
               `• UI improvements\n` +
               `• Workflow enhancements\n` +
               `• Any other ideas\n\n` +
-              `✨ Just describe your idea and we'll consider it for future updates!\n\n` +
-              `💬 Send "bye" to end session`
+              `✨ Just describe your idea and we'll consider it for future updates!`
             );
             userStates.set(from, { step: 'waiting_feature_idea' });
           } else {
@@ -386,8 +384,7 @@ class WebhookController {
     if (!nameText || nameText.length < 2) {
       await whatsappService.sendTextMessage(from, 
         '⚠️ Please enter a valid name with at least 2 characters.\n\n' +
-        '📝 What should I call you?\n\n' +
-        '💬 Send "bye" to end session'
+        '📝 What should I call you?'
       );
       return;
     }
@@ -1360,17 +1357,6 @@ class WebhookController {
 
   // Handle feature idea input
   async handleFeatureIdea(from, ideaText) {
-    // Check for exit commands
-    if (ideaText && (ideaText.toLowerCase() === 'stop' || ideaText.toLowerCase() === 'bye')) {
-      await whatsappService.sendTextMessage(from, 
-        '👋 Goodbye! Thank you for considering sharing your ideas.\n\n' +
-        '💬 Send "hi" anytime to return!\n\n' +
-        '✨ Have a wonderful day!'
-      );
-      userStates.delete(from);
-      return;
-    }
-
     if (!ideaText || ideaText.length < 5) {
       await whatsappService.sendTextMessage(from, 
         '💭 Please share a bit more detail about your idea!\n\n' +
@@ -1737,8 +1723,7 @@ class WebhookController {
       await whatsappService.sendTextMessage(from, 
         `📝 Add a New Note\n\n` +
         `Write your thoughts, ideas, reminders, or anything you'd like to remember!\n\n` +
-        `✍️ *Just type your note and I'll save it for today.*\n\n` +
-        `💬 Send "bye" to end session`
+        `✍️ *Just type your note and I'll save it for today.*`
       );
       userStates.set(from, { step: 'waiting_note_content' });
     } else if (buttonReply === 'view_notes') {
@@ -1819,17 +1804,6 @@ class WebhookController {
 
   // Handle note content input
   async handleNoteContent(from, noteContent) {
-    // Check for exit commands
-    if (noteContent && (noteContent.toLowerCase() === 'stop' || noteContent.toLowerCase() === 'bye')) {
-      await whatsappService.sendTextMessage(from, 
-        '👋 Goodbye! Your existing notes are safely saved.\n\n' +
-        '💬 Send "hi" to return anytime!\n\n' +
-        '✨ Take care!'
-      );
-      userStates.delete(from);
-      return;
-    }
-
     if (!noteContent || noteContent.trim().length === 0) {
       await whatsappService.sendTextMessage(from, '⚠️ Please enter some content for your note!');
       return;
