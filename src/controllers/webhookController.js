@@ -64,7 +64,7 @@ class WebhookController {
       const messageType = message.type;
 
       // Check for maintenance mode in production
-      if (true) {
+      if (false) {
         await whatsappService.sendTextMessage(from, 
           '🚧 **System Maintenance** 🚧\n\n' +
           'We are currently performing system maintenance and updates.\n\n' +
