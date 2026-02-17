@@ -9,17 +9,44 @@ dotenv.config();
 const WHATSAPP_API_URL = 'https://graph.facebook.com/v22.0/904676759405247/messages';
 const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN;
 
+// WhatsApp API character limits
+const WHATSAPP_MESSAGE_LIMIT = 4096;
+const WHATSAPP_HEADER_LIMIT = 60;
+const WHATSAPP_BODY_LIMIT = 1024;
+const WHATSAPP_FOOTER_LIMIT = 60;
+
 class WhatsAppService {
+  
+  // Helper function to trim text to WhatsApp limits
+  trimText(text, maxLength = WHATSAPP_MESSAGE_LIMIT) {
+    if (!text || typeof text !== 'string') {
+      return text;
+    }
+    
+    if (text.length <= maxLength) {
+      return text;
+    }
+    
+    // Log when trimming occurs for debugging
+    console.log(`⚠️ Message trimmed from ${text.length} to ${maxLength} characters`);
+    
+    // Trim to limit minus 3 characters for "..."
+    const trimmed = text.substring(0, maxLength - 3).trim();
+    return trimmed + '...';
+  }
   
   // Send a text message
   async sendTextMessage(to, message) {
     try {
+      // Apply character limit
+      const trimmedMessage = this.trimText(message, WHATSAPP_MESSAGE_LIMIT);
+      
       const response = await axios.post(WHATSAPP_API_URL, {
         messaging_product: 'whatsapp',
         to: to,
         type: 'text',
         text: {
-          body: message
+          body: trimmedMessage
         }
       }, {
         headers: {
@@ -38,6 +65,10 @@ class WhatsAppService {
   // Send interactive buttons
   async sendInteractiveButtons(to, headerText, bodyText, buttons) {
     try {
+      // Apply character limits for different components
+      const trimmedHeaderText = this.trimText(headerText, WHATSAPP_HEADER_LIMIT);
+      const trimmedBodyText = this.trimText(bodyText, WHATSAPP_BODY_LIMIT);
+      
       const response = await axios.post(WHATSAPP_API_URL, {
         messaging_product: 'whatsapp',
         to: to,
@@ -46,10 +77,10 @@ class WhatsAppService {
           type: 'button',
           header: {
             type: 'text',
-            text: headerText
+            text: trimmedHeaderText
           },
           body: {
-            text: bodyText
+            text: trimmedBodyText
           },
           action: {
             buttons: buttons
@@ -152,7 +183,7 @@ class WhatsAppService {
         type: 'reply',
         reply: {
           id: 'copy_task_to_date',
-          title: '📅 Copy Task to Date'
+          title: '📅 Move Task to Date'
         }
       },
       {
@@ -402,6 +433,9 @@ class WhatsAppService {
       // First upload the media
       const mediaId = await this.uploadMedia(filePath);
       
+      // Apply character limit to caption
+      const trimmedCaption = this.trimText(caption, WHATSAPP_MESSAGE_LIMIT);
+      
       // Then send it as a document
       const response = await axios.post(WHATSAPP_API_URL, {
         messaging_product: 'whatsapp',
@@ -410,7 +444,7 @@ class WhatsAppService {
         document: {
           id: mediaId,
           filename: filename,
-          caption: caption
+          caption: trimmedCaption
         }
       }, {
         headers: {
@@ -517,6 +551,83 @@ class WhatsAppService {
     };
     
     return this.sendMessage(phoneNumber, interactiveMessage);
+  }
+
+  // Generic send message method for different message types
+  async sendMessage(to, message) {
+    try {
+      let payload = {
+        messaging_product: 'whatsapp',
+        to: to,
+        ...message
+      };
+
+      // Apply character limits based on message type
+      if (message.type === 'text' && message.text && message.text.body) {
+        payload.text.body = this.trimText(message.text.body, WHATSAPP_MESSAGE_LIMIT);
+      } else if (message.type === 'interactive' && message.interactive) {
+        if (message.interactive.header && message.interactive.header.text) {
+          payload.interactive.header.text = this.trimText(message.interactive.header.text, WHATSAPP_HEADER_LIMIT);
+        }
+        if (message.interactive.body && message.interactive.body.text) {
+          payload.interactive.body.text = this.trimText(message.interactive.body.text, WHATSAPP_BODY_LIMIT);
+        }
+        if (message.interactive.footer && message.interactive.footer.text) {
+          payload.interactive.footer.text = this.trimText(message.interactive.footer.text, WHATSAPP_FOOTER_LIMIT);
+        }
+      }
+
+      const response = await axios.post(WHATSAPP_API_URL, payload, {
+        headers: {
+          'Authorization': `Bearer ${WHATSAPP_TOKEN}`,
+          'Content-Type': 'application/json'
+        }
+      });
+      
+      return response.data;
+    } catch (error) {
+      console.error('Error sending WhatsApp message:', error.response?.data || error.message);
+      throw error;
+    }
+  }
+
+  // Utility function to validate message lengths (for testing/development)
+  validateMessageLengths(text, type = 'text') {
+    if (!text || typeof text !== 'string') {
+      return { valid: true, message: 'Valid (empty or non-string)' };
+    }
+    
+    let limit;
+    let typeName;
+    
+    switch (type) {
+      case 'header':
+        limit = WHATSAPP_HEADER_LIMIT;
+        typeName = 'Header';
+        break;
+      case 'body':
+        limit = WHATSAPP_BODY_LIMIT;
+        typeName = 'Interactive Body';
+        break;
+      case 'footer':
+        limit = WHATSAPP_FOOTER_LIMIT;
+        typeName = 'Footer';
+        break;
+      default:
+        limit = WHATSAPP_MESSAGE_LIMIT;
+        typeName = 'Text Message';
+    }
+    
+    const textLength = text.length;
+    const valid = textLength <= limit;
+    
+    return {
+      valid,
+      message: `${typeName}: ${textLength}/${limit} characters${!valid ? ' (EXCEEDS LIMIT - will be trimmed)' : ''}`,
+      textLength,
+      limit,
+      type
+    };
   }
 }
 

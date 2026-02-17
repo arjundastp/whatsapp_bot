@@ -219,16 +219,16 @@ class WebhookController {
           await this.handleDateRangeEnd(from, messageText);
           break;
 
-        case 'waiting_copy_task_selection':
-          if (buttonReply.startsWith('copy_task_') || buttonReply === 'search_task_copy' || buttonReply.startsWith('page_copy_')) {
-            await this.handleCopyTaskSelection(from, buttonReply);
+        case 'waiting_move_task_selection':
+          if (buttonReply.startsWith('copy_task_') || buttonReply === 'search_task_move' || buttonReply.startsWith('page_move_')) {
+            await this.handleMoveTaskSelection(from, buttonReply);
           } else {
-            await this.handleCopyTaskSearch(from, messageText);
+            await this.handleMoveTaskSearch(from, messageText);
           }
           break;
 
-        case 'waiting_copy_target_date':
-          await this.handleCopyTargetDate(from, messageText);
+        case 'waiting_move_target_date':
+          await this.handleMoveTargetDate(from, messageText);
           break;
 
         case 'waiting_date_for_copy':
@@ -277,6 +277,10 @@ class WebhookController {
 
         case 'waiting_task_search':
           await this.handleTaskSearch(from, messageText);
+          break;
+
+        case 'waiting_move_task_search':
+          await this.handleMoveTaskSearch(from, messageText);
           break;
 
         case 'waiting_date_for_task_update':
@@ -440,7 +444,7 @@ class WebhookController {
         break;
 
       case 'copy_task_to_date':
-        await whatsappService.sendTextMessage(from, `Let's copy a task to another date, ${userName}! 📅\n\nFirst, which date do you want to select a task from?`);
+        await whatsappService.sendTextMessage(from, `Let's move a task to another date, ${userName}! 📅\n\nFirst, which date do you want to select a task from?`);
         await this.sendDateSelectionForCopy(from);
         break;
 
@@ -613,8 +617,8 @@ class WebhookController {
       return;
     }
     
-    // Show available tasks for copying
-    await this.sendCopyTaskSelectionMenu(from, tasks, selectedDate, 0);
+    // Show available tasks for moving
+    await this.sendMoveTaskSelectionMenu(from, tasks, selectedDate, 0);
   }
 
   // Send date selection for viewing tasks
@@ -762,6 +766,46 @@ class WebhookController {
       message += '\n🔎 Please be more specific with your search:';
       
       await whatsappService.sendTextMessage(from, message);
+    }
+  }
+
+  // Handle task search for moving tasks
+  async handleMoveTaskSearch(from, searchText) {
+    if (!searchText || searchText.length < 2) {
+      await whatsappService.sendTextMessage(from, '⚠️ Search term too short!\n\nPlease enter at least 2 characters:\n\n*Examples:*\n• TASK-123\n• "Bug fix"\n• T1');
+      return;
+    }
+
+    const tasks = await taskService.getTaskByIdOrName(from, searchText);
+    
+    if (tasks.length === 0) {
+      await whatsappService.sendTextMessage(from, '🔍 No tasks found!\n\nTry searching with:\n• Task ID (e.g., TASK-123)\n• Part of task name\n• Different keywords\n\nOr try again with a different search term:');
+      userStates.set(from, { step: 'waiting_move_task_search' });
+      return;
+    }
+
+    if (tasks.length === 1) {
+      const task = tasks[0];
+      await whatsappService.sendTextMessage(from, 
+        `📅 Selected Task to Move:\n\n` +
+        `🏷️ *Task ID:* ${task.task_id}\n` +
+        `📝 *Name:* ${task.task_name}\n` +
+        `🔄 *Status:* ${task.status}\n` +
+        `📅 *Current Date:* ${task.task_date}\n\n` +
+        `Please enter the new date (YYYY-MM-DD):\n\n` +
+        `*Examples:*\n` +
+        `• ${new Date(Date.now() + 24*60*60*1000).toISOString().split('T')[0]} (Tomorrow)\n` +
+        `• 2026-02-20 (Specific date)\n\n` +
+        `💡 The task will be moved to this date and history will be tracked.`
+      );
+      
+      userStates.set(from, { 
+        step: 'waiting_move_target_date', 
+        data: { taskToMove: task } 
+      });
+    } else {
+      // Show multiple tasks for selection - reuse the selection menu
+      await this.sendMoveTaskSelectionMenu(from, tasks, 'search results');
     }
   }
 
@@ -1500,7 +1544,7 @@ class WebhookController {
     }
   }
 
-  // Send date selection for task copy
+  // Send date selection for task move
   async sendDateSelectionForCopy(from) {
     const today = new Date();
     const todayStr = today.toISOString().split('T')[0];
@@ -1536,15 +1580,15 @@ class WebhookController {
     await whatsappService.sendInteractiveButtons(
       from,
       'Select Source Date 📅',
-      `Which date should I look for tasks to copy?\n\n📅 *Today:* ${todayStr}\n📆 *Yesterday:* ${yesterdayStr}\n📝 *Custom:* Enter any date`,
+      `Which date should I look for tasks to move?\n\n📅 *Today:* ${todayStr}\n📆 *Yesterday:* ${yesterdayStr}\n📝 *Custom:* Enter any date`,
       buttons
     );
     
     userStates.set(from, { step: 'waiting_date_for_copy' });
   }
 
-  // Handle copy task selection
-  async handleCopyTaskSelection(from, buttonReply) {
+  // Handle move task selection
+  async handleMoveTaskSelection(from, buttonReply) {
     const currentState = userStates.get(from);
     const { tasks, selectedDate } = currentState.data;
     
@@ -1554,28 +1598,29 @@ class WebhookController {
       
       if (selectedTask) {
         await whatsappService.sendTextMessage(from, 
-          `📅 Selected Task to Copy:\n\n` +
+          `📅 Selected Task to Move:\n\n` +
           `🏷️ *Task ID:* ${selectedTask.task_id}\n` +
           `📝 *Name:* ${selectedTask.task_name}\n` +
           `🔄 *Status:* ${selectedTask.status}\n` +
           `📅 *Current Date:* ${selectedTask.task_date}\n\n` +
-          `Please enter the target date (YYYY-MM-DD):\n\n` +
+          `Please enter the new date (YYYY-MM-DD):\n\n` +
           `*Examples:*\n` +
           `• ${new Date(Date.now() + 24*60*60*1000).toISOString().split('T')[0]} (Tomorrow)\n` +
-          `• 2026-02-20 (Specific date)`
+          `• 2026-02-20 (Specific date)\n\n` +
+          `💡 The task will be moved to this date and history will be tracked.`
         );
         
         userStates.set(from, { 
-          step: 'waiting_copy_target_date', 
-          data: { taskToCopy: selectedTask } 
+          step: 'waiting_move_target_date', 
+          data: { taskToMove: selectedTask } 
         });
       }
     } else if (buttonReply.startsWith('page_copy_')) {
       const newPage = parseInt(buttonReply.replace('page_copy_', ''));
-      await this.sendCopyTaskSelectionMenu(from, tasks, selectedDate, newPage);
-    } else if (buttonReply === 'search_task_copy') {
+      await this.sendMoveTaskSelectionMenu(from, tasks, selectedDate, newPage);
+    } else if (buttonReply === 'search_task_move') {
       await whatsappService.sendTextMessage(from, 'Please enter the *Task ID* or *Task Name* to search:\n\n*Example:* TASK-123 or "Bug fix"');
-      userStates.set(from, { step: 'waiting_copy_task_search' });
+      userStates.set(from, { step: 'waiting_move_task_search' });
     }
   }
 
@@ -1598,15 +1643,14 @@ class WebhookController {
       const userName = user?.name || 'there';
       
       await whatsappService.sendTextMessage(from, 
-        `✅ *Task Copied Successfully, ${userName}!* 🎉\n\n` +
-        `📋 *Original Task:*\n` +
-        `• ID: ${result.originalTask.task_id}\n` +
-        `• Date: ${result.originalTask.task_date}\n\n` +
-        `🆕 *New Task Created:*\n` +
-        `• ID: ${result.copiedTask.task_id}\n` +
-        `• Date: ${result.copiedTask.task_date}\n` +
-        `• Status: ${result.copiedTask.status}\n\n` +
-        `📝 *Note:* The copied task status has been retained from the original task.\n\n` +
+        `✅ *Task Moved Successfully, ${userName}!* 🎉\n\n` +
+        `📋 *Task Details:*\n` +
+        `• ID: ${result.updatedTask.task_id}\n` +
+        `• Name: ${result.updatedTask.task_name}\n` +
+        `• Status: ${result.updatedTask.status}\n` +
+        `• Previous Date: ${result.originalDate}\n` +
+        `• New Date: ${result.updatedTask.task_date}\n\n` +
+        `📝 *Note:* Task has been moved to the new date. History is tracked separately.\n\n` +
         `If you wish to perform anything else, just send *\"hi\"* to continue.`
       );
       
@@ -1614,13 +1658,13 @@ class WebhookController {
       
     } catch (error) {
       console.error('Error copying task:', error);
-      await whatsappService.sendTextMessage(from, '❌ Error copying task. Please try again later or send "hi" to return to main menu.');
+      await whatsappService.sendTextMessage(from, '❌ Error moving task. Please try again later or send "hi" to return to main menu.');
       userStates.set(from, { step: 'main_menu' });
     }
   }
 
-  // Send copy task selection menu
-  async sendCopyTaskSelectionMenu(from, tasks, selectedDate, page = 0) {
+  // Send move task selection menu
+  async sendMoveTaskSelectionMenu(from, tasks, selectedDate, page = 0) {
     const maxButtonsPerPage = 2;
     const startIndex = page * maxButtonsPerPage;
     const endIndex = Math.min(startIndex + maxButtonsPerPage, tasks.length);
@@ -1648,7 +1692,7 @@ class WebhookController {
         buttons.push({
           type: 'reply',
           reply: {
-            id: 'search_task_copy',
+            id: 'search_task_move',
             title: '🔍 Search by ID'
           }
         });
@@ -1679,13 +1723,13 @@ class WebhookController {
     
     await whatsappService.sendInteractiveButtons(
       from,
-      'Select Task to Copy 📅',
+      'Select Task to Move 📅',
       taskList,
       buttons
     );
     
     userStates.set(from, { 
-      step: 'waiting_copy_task_selection',
+      step: 'waiting_move_task_selection',
       data: { tasks, selectedDate, currentPage: page }
     });
   }

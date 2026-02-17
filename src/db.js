@@ -62,6 +62,24 @@ const initDatabase = async () => {
       console.log('Notes table creation issue:', error.message);
     }
 
+    // Create task_history table for tracking task changes
+    try {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS task_history (
+          id SERIAL PRIMARY KEY,
+          task_id VARCHAR(50) NOT NULL,
+          phone_number VARCHAR(20) NOT NULL,
+          action_type VARCHAR(20) NOT NULL,
+          old_value TEXT,
+          new_value TEXT,
+          field_changed VARCHAR(50),
+          created_at TIMESTAMP DEFAULT NOW()
+        )
+      `);
+    } catch (error) {
+      console.log('Task history table creation issue:', error.message);
+    }
+
     console.log('Database tables initialized successfully');
   } catch (error) {
     console.error('Error initializing database:', error);

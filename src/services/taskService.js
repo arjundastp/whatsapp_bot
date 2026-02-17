@@ -124,8 +124,8 @@ class TaskService {
     }
   }
 
-  // Copy task to new date
-  async copyTaskToDate(taskId, phoneNumber, newDate) {
+  // Move task to new date (updates existing task)
+  async copyTaskToDate(taskId, phoneNumber, newDate, newRemarks = null) {
     try {
       // Get original task
       const originalTask = await pool.query(
@@ -138,42 +138,30 @@ class TaskService {
       }
 
       const task = originalTask.rows[0];
+      const oldDate = task.task_date;
       
-      // Generate new task ID with suffix
-      const newTaskId = `${taskId}-${newDate.replace(/-/g, '')}`;
+      // Log the date change in task history
+      await pool.query(
+        `INSERT INTO task_history (task_id, phone_number, action_type, old_value, new_value, field_changed) 
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [taskId, phoneNumber, 'moved', oldDate, newDate, 'task_date']
+      );
       
-      // Check if new task ID already exists
-      const exists = await this.taskIdExists(newTaskId);
-      let finalTaskId = newTaskId;
-      let counter = 1;
+      // Update existing task with new date and optionally new remarks
+      const remarksToUpdate = newRemarks !== null ? newRemarks : task.remarks;
       
-      while (await this.taskIdExists(finalTaskId)) {
-        finalTaskId = `${newTaskId}-${counter}`;
-        counter++;
-      }
-
-      // Create new task with copied data
       const result = await pool.query(
-        `INSERT INTO tasks (task_id, phone_number, sprint_number, task_name, task_type, status, remarks, task_date) 
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-        [
-          finalTaskId, 
-          task.phone_number, 
-          task.sprint_number, 
-          task.task_name, 
-          task.task_type,
-          task.status, // Copy original task status
-          `Copied from ${task.task_date}. Original remarks: ${task.remarks || 'None'}`, 
-          newDate
-        ]
+        `UPDATE tasks SET task_date = $1, remarks = $2, updated_at = CURRENT_TIMESTAMP 
+         WHERE task_id = $3 AND phone_number = $4 RETURNING *`,
+        [newDate, remarksToUpdate, taskId, phoneNumber]
       );
 
       return {
-        originalTask: task,
-        copiedTask: result.rows[0]
+        originalDate: oldDate,
+        updatedTask: result.rows[0]
       };
     } catch (error) {
-      console.error('Error copying task to date:', error);
+      console.error('Error moving task to new date:', error);
       throw error;
     }
   }
@@ -249,6 +237,23 @@ class TaskService {
     });
 
     return message.trim();
+  }
+
+  // Get task history for a specific task
+  async getTaskHistory(taskId, phoneNumber) {
+    try {
+      const result = await pool.query(
+        `SELECT * FROM task_history 
+         WHERE task_id = $1 AND phone_number = $2 
+         ORDER BY created_at DESC`,
+        [taskId, phoneNumber]
+      );
+
+      return result.rows;
+    } catch (error) {
+      console.error('Error getting task history:', error);
+      throw error;
+    }
   }
 }
 
