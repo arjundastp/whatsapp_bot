@@ -1624,8 +1624,8 @@ class WebhookController {
     }
   }
 
-  // Handle copy target date
-  async handleCopyTargetDate(from, targetDateText) {
+  // Handle move target date
+  async handleMoveTargetDate(from, targetDateText) {
     const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
     
     if (!dateRegex.test(targetDateText)) {
@@ -1634,10 +1634,10 @@ class WebhookController {
     }
 
     const currentState = userStates.get(from);
-    const { taskToCopy } = currentState.data;
+    const { taskToMove } = currentState.data;
     
     try {
-      const result = await taskService.copyTaskToDate(taskToCopy.task_id, from, targetDateText);
+      const result = await taskService.copyTaskToDate(taskToMove.task_id, from, targetDateText);
       
       const user = await userService.getUserByPhoneNumber(from);
       const userName = user?.name || 'there';
@@ -1657,7 +1657,7 @@ class WebhookController {
       userStates.set(from, { step: 'main_menu' });
       
     } catch (error) {
-      console.error('Error copying task:', error);
+      console.error('Error moving task:', error);
       await whatsappService.sendTextMessage(from, '❌ Error moving task. Please try again later or send "hi" to return to main menu.');
       userStates.set(from, { step: 'main_menu' });
     }
