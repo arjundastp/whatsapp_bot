@@ -45,6 +45,26 @@ const initDatabase = async () => {
       console.log('Tasks table task_type column already exists or other issue:', error.message);
     }
 
+    // Drop NOT NULL constraint from sprint_number if it exists (safe for production)
+    try {
+      const constraintCheck = await pool.query(`
+        SELECT is_nullable 
+        FROM information_schema.columns 
+        WHERE table_name = 'tasks' 
+        AND column_name = 'sprint_number'
+      `);
+      
+      if (constraintCheck.rows.length > 0 && constraintCheck.rows[0].is_nullable === 'NO') {
+        await pool.query(`
+          ALTER TABLE tasks 
+          ALTER COLUMN sprint_number DROP NOT NULL
+        `);
+        console.log('Sprint number NOT NULL constraint dropped successfully');
+      }
+    } catch (error) {
+      console.log('Sprint number null constraint check/drop issue:', error.message);
+    }
+
     // Create notes table for daily notes
     try {
       await pool.query(`
